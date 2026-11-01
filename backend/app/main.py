@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.core.config import settings
 from backend.app.core.database import Base, engine, SessionLocal
 from backend.app.api.v1 import (
+import utils.transport
+import utils.session
     auth, accounts, categories, rules, transactions,
     budgets, imports, receipts, analytics, assistant, settings as app_settings
 )
