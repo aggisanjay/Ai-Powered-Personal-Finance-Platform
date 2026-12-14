@@ -117,3 +117,62 @@ def test_deterministic_analytics():
     }).json()
     assert "groceries" in assistant_resp["explanation"].lower() or "spent" in assistant_resp["explanation"].lower()
     assert len(assistant_resp["supporting_transactions"]) > 0
+def test_outlook_shared_recurring_engine_and_ownership(monkeypatch):
+    import uuid
+    from datetime import timedelta
+    from dateutil.relativedelta import relativedelta
+    from backend.app.ai import assistant
+    from backend.app.analytics.outlook import outlook
+    from backend.app.analytics.calculator import recurring_groups
+
+    def register():
+        email = f"plan_{uuid.uuid4().hex[:10]}@test.com"
+        r = client.post("/api/v1/auth/register", json={
+            "email": email, "password": "Password123!",
+            "full_name": "Planning User", "currency_code": "USD"})
+        return email, {"Authorization": "Bearer " + r.json()["access_token"]}
+
+    email, headers = register()
+    _, other = register()
+    today = date.today()
+    first = today.replace(day=1)
+    with SessionLocal() as db:
+        u = db.query(User).filter_by(email=email).one()
+        account = db.query(FinancialAccount).filter_by(user_id=u.id).first()
+        cat = db.query(Category).filter_by(user_id=u.id, is_income=False).first()
+        def add(name, when, amount, currency="USD", status="confirmed", label=True):
+            tx = Transaction(user_id=u.id, account_id=account.id, merchant=name,
+                             description=name, currency=currency, transaction_date=when,
+                             amount=Decimal(str(amount)), category_id=cat.id if label else None,
+                             review_status=status)
+            db.add(tx)
+            db.flush()
+            return tx.id
+
+        for n in (3, 2, 1):
+            add("Cinema", first-relativedelta(months=n), -20)
+        add("Impulse", today-timedelta(days=2), -5)
+        add("Impulse", today, -5)
+        add("Impulse", today-timedelta(days=7), -5, status="rejected")
+        add("Impulse", today-timedelta(days=7), -5, currency="EUR")
+        key = add("Cinema", today, -110, label=False)
+        db.commit()
+        assert [(m, c, n) for m,c,n,_ in recurring_groups(db,u.id)] == [("Cinema","USD",30)]
+        result = outlook(db,u)
+        assert result["forecast"]["net"] == -20
+        assert result["anomalies"][0]["id"] == key
+        assert result["suggestions"][0]["category"] == cat.id
+        monkeypatch.setattr(assistant,"generate_ai_explanation",lambda **kw: (kw["fallback_explanation"],0,0,0,0,0,"local"))
+        answer = assistant.query_grounded_assistant(db,u.id,"recurring payments")
+        assert answer.computed_facts["recurring_merchants_count"] == len(result["subscriptions"]) == 1
+        review = f"/api/v1/planning/review/{key}?category={cat.id}"
+    base = "/api/v1/planning"
+    assert client.post(review,headers=other).status_code == 404
+    assert client.post(review,headers=headers).status_code == 200
+    body = {"title":"Laptop", "target":1500,"saved":80}
+    saved = client.post(base+"/goals",headers=headers,json=body)
+    assert saved.status_code == 200
+    assert client.post(base+"/goals?goal_id="+str(saved.json()["id"]),headers=other,json=body).status_code == 404
+    view = client.get(base,headers=headers).json()
+    assert len(view["goals"]) == 1 and not view["suggestions"]
+    assert client.get(base,headers=other).json()["goals"] == []

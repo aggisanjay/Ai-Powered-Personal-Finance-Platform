@@ -319,3 +319,7 @@ export const api = {
     if (!res.ok) throw new Error('Failed to delete account');
   },
 };
+export async function planning<T>(path='', data?:unknown):Promise<T>{
+ const r=await fetch(API_BASE+'/planning'+path,{headers:{...getAuthHeader(),'Content-Type':'application/json'},...(data!==undefined?{method:'POST',body:JSON.stringify(data)}:{})})
+ return handleResponse<T>(r)
+}

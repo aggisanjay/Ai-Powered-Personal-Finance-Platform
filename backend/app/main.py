@@ -12,7 +12,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import Base, engine, SessionLocal
 from backend.app.api.v1 import (
     auth, accounts, categories, rules, transactions,
-    budgets, imports, receipts, analytics, assistant, settings as app_settings
+    budgets, imports, receipts, analytics, assistant, planning, settings as app_settings
 )
 
 # Auto-create tables on startup
@@ -43,6 +43,7 @@ app.include_router(budgets.router, prefix=api_prefix)
 app.include_router(imports.router, prefix=api_prefix)
 app.include_router(receipts.router, prefix=api_prefix)
 app.include_router(analytics.router, prefix=api_prefix)
+app.include_router(planning.router, prefix=api_prefix)
 app.include_router(assistant.router, prefix=api_prefix)
 app.include_router(app_settings.router, prefix=api_prefix)
 
