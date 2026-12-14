@@ -37,7 +37,8 @@ def calculate_monthly_summary(
     db: Session,
     user_id: int,
     period_month: str,
-    account_id: Optional[int] = None
+    account_id: Optional[int] = None,
+    currency: Optional[str] = None,
 ) -> MonthlySummaryResponse:
     start_date, end_date = get_month_date_range(period_month)
 
@@ -46,11 +47,14 @@ def calculate_monthly_summary(
         Transaction.user_id == user_id,
         Transaction.transaction_date >= start_date,
         Transaction.transaction_date <= end_date,
+        Transaction.transaction_type != "transfer",
         Transaction.review_status != "rejected"
     )
     if account_id:
         query = query.filter(Transaction.account_id == account_id)
 
+    if currency:
+        query = query.filter(Transaction.currency == currency)
     transactions = query.all()
 
     total_income = Decimal("0.00")
@@ -75,10 +79,13 @@ def calculate_monthly_summary(
         Transaction.user_id == user_id,
         Transaction.transaction_date >= prev_start,
         Transaction.transaction_date <= prev_end,
+        Transaction.transaction_type != "transfer",
         Transaction.review_status != "rejected"
     )
     if account_id:
         prev_query = prev_query.filter(Transaction.account_id == account_id)
+    if currency:
+        prev_query = prev_query.filter(Transaction.currency == currency)
     prev_txs = prev_query.all()
 
     prev_income = Decimal("0.00")
@@ -124,6 +131,7 @@ def calculate_category_trends(
         Transaction.transaction_date >= start_date,
         Transaction.transaction_date <= end_date,
         Transaction.amount < 0,
+        Transaction.transaction_type != "transfer",
         Transaction.review_status != "rejected"
     ).all()
 
@@ -133,6 +141,7 @@ def calculate_category_trends(
         Transaction.transaction_date >= prev_start,
         Transaction.transaction_date <= prev_end,
         Transaction.amount < 0,
+        Transaction.transaction_type != "transfer",
         Transaction.review_status != "rejected"
     ).all()
 
@@ -234,6 +243,7 @@ def calculate_budget_comparisons(
         Transaction.transaction_date >= start_date,
         Transaction.transaction_date <= end_date,
         Transaction.amount < 0,
+        Transaction.transaction_type != "transfer",
         Transaction.review_status != "rejected"
     ).group_by(Transaction.category_id).all()
 
@@ -289,87 +299,58 @@ def calculate_budget_comparisons(
         items=items
     )
 
+def recurring_groups(db: Session, user_id: int, through: Optional[date] = None):
+    """Choose the longest recent cadence per merchant and currency, with amount tolerance."""
+    rows = db.query(Transaction).filter(
+        Transaction.user_id == user_id, Transaction.amount < 0,
+        Transaction.review_status != "rejected", Transaction.transaction_type != "transfer",
+        Transaction.transaction_date <= (through or date.today())
+    ).order_by(Transaction.transaction_date, Transaction.id)
+    groups = {}
+    for row in rows:
+        key = (row.merchant or row.description or "").casefold().strip()
+        if key:
+            groups.setdefault((key, row.currency), []).append(row)
+    for (_, currency), items in groups.items():
+        if len(items) < 2:
+            continue
+        best = []
+        for days, tolerance in ((7, 1), (14, 2), (30, 5)):
+            chain = [items[0]]
+            for tx in items[1:]:
+                prev = chain[-1]
+                gap = (tx.transaction_date - prev.transaction_date).days
+                if gap == 0:
+                    continue
+                if abs(gap-days) <= tolerance and abs(prev.amount-tx.amount) <= abs(prev.amount)*Decimal(".15"):
+                    chain.append(tx)
+                else:
+                    chain = [tx]
+                if len(chain) >= 2 and (len(chain),tx.transaction_date) > (len(best),best[-1].transaction_date if best else date.min):
+                    best, cadence = chain.copy(), days
+        if best:
+            yield best[-1].merchant or best[-1].description, currency, cadence, best
+
+
 def detect_recurring_expenses(db: Session, user_id: int) -> List[RecurringExpense]:
-    """
-    Identifies repeated payments to the same merchant with identical/similar amounts
-    spaced by approximately 7, 14, or 28-32 days, or obvious recurring subscription indicators.
-    """
-    # Fetch all expense transactions for user sorted by merchant, date
-    txs = db.query(Transaction).filter(
-        Transaction.user_id == user_id,
-        Transaction.amount < 0,
-        Transaction.review_status != "rejected"
-    ).order_by(Transaction.merchant.asc(), Transaction.transaction_date.asc()).all()
-
-    grouped: Dict[str, List[Transaction]] = {}
-    for t in txs:
-        merchant_key = (t.merchant or t.description or "").strip().lower()
-        if len(merchant_key) < 3:
-            continue
-        grouped.setdefault(merchant_key, []).append(t)
-
-    detected: List[RecurringExpense] = []
-
-    # High-signal recurring indicators
-    SUB_KEYWORDS = [
-        "monthly", "subscription", "gym", "broadband", "netflix", "spotify",
-        "github", "rent", "recharge", "cloud storage", "membership", "electricity bill",
-        "water bill", "internet"
-    ]
-
-    for merchant_name, m_txs in grouped.items():
-        is_sub_keyword = any(k in merchant_name for k in SUB_KEYWORDS)
-        if len(m_txs) < 2 and not is_sub_keyword:
-            continue
-
-        intervals = []
-        for i in range(1, len(m_txs)):
-            delta_days = (m_txs[i].transaction_date - m_txs[i-1].transaction_date).days
-            if delta_days > 0:
-                intervals.append((delta_days, abs(Decimal(str(m_txs[i].amount)))))
-
-        monthly_matches = [amt for d, amt in intervals if 25 <= d <= 35]
-        weekly_matches = [amt for d, amt in intervals if 6 <= d <= 8]
-
-        interval_days = 30
-        cluster = monthly_matches
-        if len(weekly_matches) > len(monthly_matches):
-            interval_days = 7
-            cluster = weekly_matches
-
-        if len(cluster) >= 1 or len(m_txs) >= 2 or is_sub_keyword:
-            avg_amount = sum([abs(Decimal(str(t.amount))) for t in m_txs]) / len(m_txs)
-            last_date = max(t.transaction_date for t in m_txs)
-
-            # Check if record already exists
-            existing = db.query(RecurringExpense).filter(
-                RecurringExpense.user_id == user_id,
-                func.lower(RecurringExpense.merchant) == merchant_name
-            ).first()
-
-            confidence = Decimal("0.9500") if len(m_txs) >= 2 else Decimal("0.8500")
-
-            if not existing:
-                rec = RecurringExpense(
-                    user_id=user_id,
-                    merchant=m_txs[0].merchant or m_txs[0].description,
-                    amount=quantize_money(avg_amount),
-                    currency=m_txs[0].currency,
-                    interval_days=interval_days,
-                    last_payment_date=last_date,
-                    occurrences_count=len(m_txs),
-                    confidence=confidence,
-                    status="active"
-                )
-                db.add(rec)
-                detected.append(rec)
-            else:
-                existing.occurrences_count = max(existing.occurrences_count, len(m_txs))
-                existing.last_payment_date = last_date
-                existing.amount = quantize_money(avg_amount)
-
+    # Keep the user's subscription decisions, but exclude stale cached candidates.
+    saved = {(r.merchant.casefold().strip(), r.currency): r for r in
+             db.query(RecurringExpense).filter_by(user_id=user_id)}
+    results = []
+    for merchant, currency, cadence, rows in recurring_groups(db, user_id):
+        rec = saved.get((merchant.casefold().strip(),currency))
+        if not rec:
+            rec = RecurringExpense(user_id=user_id,merchant=merchant,currency=currency,status="active")
+            db.add(rec)
+        rec.occurrences_count = len(rows)
+        rec.last_payment_date = rows[-1].transaction_date
+        rec.amount = quantize_money(sum(abs(t.amount) for t in rows)/len(rows))
+        rec.interval_days = cadence
+        rec.confidence = Decimal(".95") if len(rows) > 2 else Decimal(".65")
+        results.append(rec)
     db.commit()
-    return db.query(RecurringExpense).filter(RecurringExpense.user_id == user_id).all()
+    return results
+
 
 def detect_duplicate_candidates(db: Session, user_id: int) -> List[DuplicateCandidate]:
     """

@@ -205,3 +205,11 @@ class AuditEvent(Base):
     timestamp = Column(DateTime, default=utc_now, nullable=False, index=True)
 
     user = relationship("User", back_populates="audit_events")
+class SavingsGoal(Base):
+    __tablename__ = "savings_goals"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    title = Column(String(80), nullable=False)
+    target = Column(Numeric(14,2), nullable=False)
+    saved = Column(Numeric(14,2), nullable=False)
+    currency = Column(String(3), nullable=False)

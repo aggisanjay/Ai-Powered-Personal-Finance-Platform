@@ -1,3 +1,4 @@
+import { Outlook } from './components/Outlook';
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -15,12 +16,12 @@ import { AuthModal } from './components/AuthModal';
 import { Mark } from './components/ui/primitives';
 import { EASE_OUT } from './lib/motion';
 import {
-  LayoutDashboard, CreditCard, PiggyBank, BarChart3, UploadCloud, FileCheck2,
+  ChartSpline as SparkChart, LayoutDashboard, CreditCard, PiggyBank, BarChart3, UploadCloud, FileCheck2,
   SlidersHorizontal, Bot, Settings, LogOut, ArrowLeft, Menu, X, ShieldCheck,
 } from 'lucide-react';
 
 type NavTab =
-  | 'dashboard' | 'transactions' | 'budgets' | 'analytics'
+  | 'outlook' | 'dashboard' | 'transactions' | 'budgets' | 'analytics'
   | 'imports' | 'receipts' | 'rules' | 'assistant' | 'settings';
 
 const GROUPS: { label: string; items: { id: NavTab; label: string; icon: React.ElementType; badge?: string }[] }[] = [
@@ -28,6 +29,7 @@ const GROUPS: { label: string; items: { id: NavTab; label: string; icon: React.E
     label: 'Money',
     items: [
       { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+      { id: 'outlook', label: 'Money outlook', icon: SparkChart },
       { id: 'transactions', label: 'Transactions', icon: CreditCard },
       { id: 'budgets', label: 'Budgets', icon: PiggyBank },
       { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -222,6 +224,7 @@ const AppContent: React.FC = () => {
               {activeTab === 'transactions' && <TransactionsPage />}
               {activeTab === 'budgets' && <BudgetsPage />}
               {activeTab === 'analytics' && <AnalyticsPage />}
+              {activeTab === 'outlook' && <Outlook />}
               {activeTab === 'imports' && <ImportWizard onImportComplete={() => go('transactions')} />}
               {activeTab === 'receipts' && <ReceiptsPage />}
               {activeTab === 'rules' && <RulesPage />}
