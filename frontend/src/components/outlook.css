@@ -1,0 +1,109 @@
+.outlook {
+  color: #241c12;
+  max-width: 1300px;
+  margin: auto;
+}
+.outlook h1 {
+  font: clamp(2.8rem, 6vw, 5rem)/1.12 var(--font-display);
+  letter-spacing: -0.035em;
+}
+.outlook .kicker {
+  font: 12px var(--font-mono);
+  color: #ad4009;
+  letter-spacing: 0.13em;
+}
+.o-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 18px;
+  margin-top: 24px;
+}
+.o-grid article {
+  padding: clamp(18px, 2vw, 32px);
+  border: 1px solid #e6ddd0;
+  background: #fffdf8;
+  border-radius: 22px;
+  box-shadow: 0 6px 14px #41220805;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.o-grid h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: normal 30px/1.1 var(--font-display);
+  margin-bottom: 15px;
+}
+.o-grid h2 svg {
+  color: #d15206;
+  width: 21px;
+}
+.outlook p,
+.o-grid small {
+  font-size: 14px;
+  line-height: 1.55;
+  display: block;
+  opacity: 0.76;
+  margin: 5px 0 12px;
+}
+.o-grid .o-forecast {
+  color: #fff5df;
+  background:
+    radial-gradient(ellipse at right top, #6e310d, transparent 54%), #1a130e;
+}
+.o-grid strong {
+  font-size: clamp(30px, 3.9vw, 63px);
+  font-weight: 400;
+  letter-spacing: -0.055em;
+}
+.o-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid #988e762d;
+}
+.o-grid label {
+  display: block;
+  min-width: 0;
+  font-size: 13px;
+}
+.o-grid button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #873704;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 99px;
+  background: #ffead6;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+.o-grid button:hover {
+  background: #ffd0a6;
+}
+.o-grid input,
+.o-grid select {
+  padding: 9px;
+  border: 1px solid #b4a58980;
+  border-radius: 10px;
+  max-width: 100%;
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  accent-color: #ff7d22;
+}
+.o-grid progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #ce5509;
+}
+.o-grid input[type="range"] {
+  padding: 0;
+  margin: 20px 0;
+}
+.o-grid [disabled] {
+  opacity: 0.55;
+}

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from backend.app.models import Transaction, Category, Budget
 from backend.app.schemas import AssistantQueryResponse, SupportingTransaction
 from backend.app.analytics.calculator import (
-    calculate_monthly_summary, calculate_category_trends, calculate_budget_comparisons,
+    recurring_groups, calculate_monthly_summary, calculate_category_trends, calculate_budget_comparisons,
     get_month_date_range, get_previous_month_str, quantize_money
 )
 from backend.app.ai.llm_client import generate_ai_explanation
@@ -58,20 +58,13 @@ def query_grounded_assistant(
 
     # 1. Intent: Recurring / Subscriptions
     if any(k in q_lower for k in ["recurring", "subscription", "repeat", "netflix", "spotify"]):
-        txs = db.query(Transaction).filter(
-            Transaction.user_id == user_id,
-            Transaction.amount < 0
-        ).order_by(Transaction.transaction_date.desc()).all()
-
-        # Find recurring merchants
-        merchant_counts: Dict[str, List[Transaction]] = {}
-        for t in txs:
-            m = t.merchant or t.description
-            if m:
-                merchant_counts.setdefault(m.strip(), []).append(t)
-
-        recurring = {m: lst for m, lst in merchant_counts.items() if len(lst) >= 2}
-        total_sub_spend = sum(abs(t.amount) for lst in recurring.values() for t in lst)
+        recurring = {}
+        totals = {}
+        through = min(today, end_date)
+        for merchant, currency, cadence, rows in recurring_groups(db, user_id, through):
+            recurring[f"{merchant} ({currency}, {cadence} days)"] = rows[::-1]
+            totals[currency] = totals.get(currency, Decimal("0")) + sum(abs(t.amount) for t in rows)
+        spend = ", ".join(f"{c} {quantize_money(v):,}" for c,v in totals.items()) or "no matching payments"
 
         supporting = []
         for lst in list(recurring.values())[:5]:
@@ -88,14 +81,14 @@ def query_grounded_assistant(
         merchant_names = ", ".join(list(recurring.keys())[:5]) or "None detected yet"
         baseline_explanation = (
             f"Found {len(recurring)} recurring merchant(s) ({merchant_names}) "
-            f"with multiple repeating charges totaling ${quantize_money(total_sub_spend):,}. "
+            f"with historical charges totaling {spend}. "
             f"Review the supporting transactions below for detailed intervals."
         )
 
         computed_facts = {
             "recurring_merchants_count": len(recurring),
             "recurring_merchants": merchant_names,
-            "total_spent": float(total_sub_spend)
+            "spend_by_currency": {c: str(quantize_money(v)) for c,v in totals.items()}
         }
 
         ai_text, lat_ms, p_tok, c_tok, tot_tok, cost, source = generate_ai_explanation(
@@ -109,8 +102,8 @@ def query_grounded_assistant(
             computed_facts=computed_facts,
             explanation=ai_text,
             supporting_transactions=supporting,
-            date_range_applied=f"All history up to {end_date.strftime('%b %d, %Y')}",
-            confidence_note="Computed from exact repeating merchant transaction history.",
+            date_range_applied=f"All history up to {through.strftime('%b %d, %Y')}",
+            confidence_note="Estimated from payment amounts and dates. A repeated payment may not be a subscription.",
             latency_ms=lat_ms,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
@@ -141,7 +134,7 @@ def query_grounded_assistant(
             Transaction.user_id == user_id,
             Transaction.transaction_date >= start_date,
             Transaction.transaction_date <= end_date,
-            Transaction.amount < 0
+            Transaction.amount < 0, Transaction.review_status != "rejected"
         ).order_by(Transaction.amount.asc()).limit(5).all()
 
         supporting = [
@@ -197,7 +190,7 @@ def query_grounded_assistant(
             Transaction.category_id == matched_cat.id,
             Transaction.transaction_date >= start_date,
             Transaction.transaction_date <= end_date,
-            Transaction.amount < 0
+            Transaction.amount < 0, Transaction.review_status != "rejected"
         ).order_by(Transaction.transaction_date.desc()).all()
 
         total_cat_spent = sum((abs(Decimal(str(t.amount))) for t in cat_txs), Decimal("0.00"))
@@ -208,7 +201,7 @@ def query_grounded_assistant(
             Transaction.category_id == matched_cat.id,
             Transaction.transaction_date >= p_start,
             Transaction.transaction_date <= p_end,
-            Transaction.amount < 0
+            Transaction.amount < 0, Transaction.review_status != "rejected"
         ).all()
         prev_cat_spent = sum((abs(Decimal(str(t.amount))) for t in prev_cat_txs), Decimal("0.00"))
 
@@ -266,7 +259,7 @@ def query_grounded_assistant(
         Transaction.user_id == user_id,
         Transaction.transaction_date >= start_date,
         Transaction.transaction_date <= end_date,
-        Transaction.amount < 0
+        Transaction.amount < 0, Transaction.review_status != "rejected"
     ).order_by(Transaction.amount.asc()).limit(5).all()
 
     baseline_explanation = (
